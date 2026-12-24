@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tow 每日自动更新：每天五次（09/12/15/18/21，Asia/Shanghai）往当天文件追加一条记录，
+"""tow 每日自动更新：每天八次（08-22 每两小时，Asia/Shanghai）往当天文件追加一条记录，
 并刷新 README 的今日总结与每日记录列表。由 GitHub Actions 定时运行。"""
 import json
 import os
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SLOT_HOURS = [9, 12, 15, 18, 21]
+SLOT_HOURS = [8, 10, 12, 14, 16, 18, 20, 22]
 CST = timezone(timedelta(hours=8))
 
 PALETTES = [
