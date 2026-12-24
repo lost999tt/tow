@@ -1,9 +1,9 @@
 name: tow-update
 
-# 每天五次、间隔三小时（Asia/Shanghai 09:00/12:00/15:00/18:00/21:00 = UTC 01/04/07/10/13）
+# 每天八次（Asia/Shanghai 08:00-22:00 每两小时 = UTC 00/02/04/06/08/10/12/14）
 on:
   schedule:
-    - cron: "0 1,4,7,10,13 * * *"
+    - cron: "0 0,2,4,6,8,10,12,14 * * *"
   workflow_dispatch:
 
 permissions:
