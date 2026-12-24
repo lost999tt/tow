@@ -1,0 +1,33 @@
+name: tow-update
+
+# 每天五次、间隔三小时（Asia/Shanghai 09:00/12:00/15:00/18:00/21:00 = UTC 01/04/07/10/13）
+on:
+  schedule:
+    - cron: "0 1,4,7,10,13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tow-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write today's entry
+        run: python3 scripts/update.py
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "update: $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')"
+            git push
+          fi
