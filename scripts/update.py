@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""tow 每日自动更新：每天八次（08-22 每两小时，Asia/Shanghai）往当天文件追加一条记录，
+"""tow 每日自动更新：每天八个时段（08-22 每两小时，Asia/Shanghai）。
+每次运行补齐当天所有已到点但缺失的时段（已有条目不重复写），
 并刷新 README 的今日总结与每日记录列表。由 GitHub Actions 定时运行。"""
 import json
 import os
@@ -50,39 +51,55 @@ def make_svg(date_str, slot_hour, seed):
 ''', phrase
 
 
+def insert_entry(daily, slot_hour, entry):
+    """把条目插入当天文件，保持时段顺序；已有同标题时不重复写。"""
+    heading = f"## {slot_hour:02d}:00"
+    if re.search(rf"^{re.escape(heading)}$", daily, re.M):
+        return daily, False
+    for match in re.finditer(r"^## (\d{2}):00$", daily, re.M):
+        if int(match.group(1)) > slot_hour:
+            return daily[:match.start()].rstrip("\n") + "\n" + entry + "\n" + daily[match.start():], True
+    return daily.rstrip("\n") + "\n" + entry, True
+
+
 def main():
     now = datetime.now(CST)
     force_slot = os.environ.get("FORCE_SLOT", "").strip()
     if force_slot:
-        slot_hour = int(force_slot)
+        due_slots = [int(force_slot)]
     else:
-        past = [h for h in SLOT_HOURS if h <= now.hour]
-        slot_hour = past[-1] if past else SLOT_HOURS[0]
-    slot_index = SLOT_HOURS.index(slot_hour)
+        # 定时触发不准时：一次补齐当天所有已到点的时段，缺哪条补哪条。
+        due_slots = [h for h in SLOT_HOURS if h <= now.hour] or [SLOT_HOURS[0]]
     date_str = os.environ.get("FORCE_DATE", "").strip() or now.strftime("%Y-%m-%d")
-    heading = f"## {slot_hour:02d}:00"
 
     messages = json.loads((ROOT / "content" / "messages.json").read_text(encoding="utf-8"))
     ordinal = datetime.strptime(date_str, "%Y-%m-%d").toordinal()
-    seed = ordinal * len(SLOT_HOURS) + slot_index
-    message = messages[seed % len(messages)]
 
     daily_path = ROOT / "daily" / f"{date_str}.md"
     daily_path.parent.mkdir(exist_ok=True)
     daily = daily_path.read_text(encoding="utf-8") if daily_path.exists() else f"# {date_str}\n"
-    if heading in daily:
-        print(f"{date_str} {heading} already exists, skip")
-        return
 
-    entry = f"\n{heading}\n\n{message}\n"
-    if seed % 3 == 0:  # 约三分之一的记录配图
-        svg, phrase = make_svg(date_str, slot_hour, seed)
-        asset_name = f"{date_str}-{slot_hour:02d}00.svg"
-        assets = ROOT / "assets"
-        assets.mkdir(exist_ok=True)
-        (assets / asset_name).write_text(svg, encoding="utf-8")
-        entry += f"\n![{phrase}](../assets/{asset_name})\n"
-    daily = daily.rstrip("\n") + "\n" + entry
+    written = []
+    for slot_hour in due_slots:
+        heading = f"## {slot_hour:02d}:00"
+        if re.search(rf"^{re.escape(heading)}$", daily, re.M):
+            print(f"{date_str} {heading} already exists, skip")
+            continue
+        seed = ordinal * len(SLOT_HOURS) + SLOT_HOURS.index(slot_hour)
+        message = messages[seed % len(messages)]
+        entry = f"\n{heading}\n\n{message}\n"
+        if seed % 3 == 0:  # 约三分之一的记录配图
+            svg, phrase = make_svg(date_str, slot_hour, seed)
+            asset_name = f"{date_str}-{slot_hour:02d}00.svg"
+            assets = ROOT / "assets"
+            assets.mkdir(exist_ok=True)
+            (assets / asset_name).write_text(svg, encoding="utf-8")
+            entry += f"\n![{phrase}](../assets/{asset_name})\n"
+        daily, added = insert_entry(daily, slot_hour, entry)
+        if added:
+            written.append(heading)
+    if not written:
+        return
     daily_path.write_text(daily, encoding="utf-8")
 
     # README：今日总结 + 每日记录列表
@@ -108,7 +125,7 @@ def main():
         readme = readme.replace("## 每日记录\n", f"## 每日记录\n\n{link}\n", 1)
         readme = re.sub(r"\n{3,}", "\n\n", readme)
     readme_path.write_text(readme.rstrip("\n") + "\n", encoding="utf-8")
-    print(f"wrote {date_str} {heading}")
+    print(f"wrote {date_str} {', '.join(written)}")
 
 
 if __name__ == "__main__":
