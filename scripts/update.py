@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """tow 每日自动更新：每天八个时段（08-22 每两小时，Asia/Shanghai）。
-每次运行补齐当天所有已到点但缺失的时段（已有条目不重复写），
-并刷新 README 的今日总结与每日记录列表。由 GitHub Actions 定时运行。"""
+每次运行补齐当天所有已到点但缺失的时段，并顺带补齐最近三天
+缺失的时段（已有条目不重复写），再刷新 README 的今日总结与
+每日记录列表。由 GitHub Actions 定时运行。"""
 import json
 import os
 import re
@@ -62,19 +63,9 @@ def insert_entry(daily, slot_hour, entry):
     return daily.rstrip("\n") + "\n" + entry, True
 
 
-def main():
-    now = datetime.now(CST)
-    force_slot = os.environ.get("FORCE_SLOT", "").strip()
-    if force_slot:
-        due_slots = [int(force_slot)]
-    else:
-        # 定时触发不准时：一次补齐当天所有已到点的时段，缺哪条补哪条。
-        due_slots = [h for h in SLOT_HOURS if h <= now.hour] or [SLOT_HOURS[0]]
-    date_str = os.environ.get("FORCE_DATE", "").strip() or now.strftime("%Y-%m-%d")
-
-    messages = json.loads((ROOT / "content" / "messages.json").read_text(encoding="utf-8"))
+def fill_day(date_str, due_slots, messages):
+    """补齐某一天缺失的时段，返回 (新写入的标题列表, 当天全文)。"""
     ordinal = datetime.strptime(date_str, "%Y-%m-%d").toordinal()
-
     daily_path = ROOT / "daily" / f"{date_str}.md"
     daily_path.parent.mkdir(exist_ok=True)
     daily = daily_path.read_text(encoding="utf-8") if daily_path.exists() else f"# {date_str}\n"
@@ -98,9 +89,41 @@ def main():
         daily, added = insert_entry(daily, slot_hour, entry)
         if added:
             written.append(heading)
-    if not written:
-        return
-    daily_path.write_text(daily, encoding="utf-8")
+    if written:
+        daily_path.write_text(daily, encoding="utf-8")
+        print(f"wrote {date_str} {', '.join(written)}")
+    return written, daily
+
+
+# 定时触发可能整天稀疏：每次运行顺带回补最近几天，避免某天条数不够后
+# 再也补不回来。已有条目按标题跳过，重复运行不会重复写。
+BACKFILL_PAST_DAYS = 3
+
+
+def main():
+    now = datetime.now(CST)
+    force_slot = os.environ.get("FORCE_SLOT", "").strip()
+    date_str = os.environ.get("FORCE_DATE", "").strip() or now.strftime("%Y-%m-%d")
+    messages = json.loads((ROOT / "content" / "messages.json").read_text(encoding="utf-8"))
+
+    if force_slot:
+        written, daily = fill_day(date_str, [int(force_slot)], messages)
+        if not written:
+            return
+    else:
+        # 先补最近三天的全部时段，再补当天已到点的时段。
+        any_written = False
+        base = datetime.strptime(date_str, "%Y-%m-%d")
+        for days_ago in range(BACKFILL_PAST_DAYS, 0, -1):
+            past = (base - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+            # 只补已经开始记录的日子，不为仓库创建前的日期造文件。
+            if (ROOT / "daily" / f"{past}.md").exists():
+                written, _ = fill_day(past, SLOT_HOURS, messages)
+                any_written = any_written or bool(written)
+        due_slots = [h for h in SLOT_HOURS if h <= now.hour] or [SLOT_HOURS[0]]
+        written, daily = fill_day(date_str, due_slots, messages)
+        if not written and not any_written:
+            return
 
     # README：今日总结 + 每日记录列表
     entries = re.findall(r"^## \d{2}:\d{2}\n\n(.+?)(?=\n## |\Z)", daily, re.S | re.M)
@@ -125,7 +148,6 @@ def main():
         readme = readme.replace("## 每日记录\n", f"## 每日记录\n\n{link}\n", 1)
         readme = re.sub(r"\n{3,}", "\n\n", readme)
     readme_path.write_text(readme.rstrip("\n") + "\n", encoding="utf-8")
-    print(f"wrote {date_str} {', '.join(written)}")
 
 
 if __name__ == "__main__":
